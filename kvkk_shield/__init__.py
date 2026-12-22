@@ -1,0 +1,1 @@
+from .kvkk_shield import *

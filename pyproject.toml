@@ -1,0 +1,23 @@
+[build-system]
+requires = ["maturin>=1.7,<2.0"]
+build-backend = "maturin"
+
+[project]
+name = "kvkk-shield"
+version = "0.1.0"
+description = "KVKK ve GDPR uyumlu yüksek performanslı Rust + Python veri anonimleştirme ve maskeleme kütüphanesi"
+readme = "README.md"
+requires-python = ">=3.8"
+license = { text = "MIT" }
+keywords = ["kvkk", "gdpr", "pii", "anonymization", "masking", "llm", "privacy", "rust"]
+classifiers = [
+    "Programming Language :: Rust",
+    "Programming Language :: Python :: Implementation :: CPython",
+    "Programming Language :: Python :: 3",
+    "License :: OSI Approved :: MIT License",
+    "Topic :: Security",
+]
+
+[tool.maturin]
+features = ["pyo3/extension-module"]
+module-name = "kvkk_shield._kvkk_shield"
