@@ -1,12 +1,12 @@
 from ._kvkk_shield import (
     KvkkShield,
     llm_icin_anonimlestir as _rust_llm_anonimlestir,
-    llm_cevabini_coz,
+    llm_cevabini_coz as _rust_llm_cevabini_coz,
     musteri_cikisi_maskele as _rust_musteri_maskele,
 )
 
-# Modeli her çağrıda yeniden yüklememek için global tekil (singleton) önbellek
 _GLOBAL_NER_SHIELD = None
+_SON_NER_HARITA = {}
 
 
 def _get_ner_shield(model_repo: str = "akdeniz27/bert-base-turkish-cased-ner-quantized") -> KvkkShield:
@@ -17,7 +17,6 @@ def _get_ner_shield(model_repo: str = "akdeniz27/bert-base-turkish-cased-ner-qua
 
 
 def _kismi_maskele(metin: str) -> str:
-    """NER ile yakalanan isim/kurumları müşteri çıkışı için yıldızlı (A**** Y*****) hale getirir."""
     kelimeler = metin.split()
     maskeli = []
     for k in kelimeler:
@@ -37,24 +36,29 @@ def llm_icin_anonimlestir(
 ):
     """
     Dış LLM API trafiği için çift yönlü anonimleştirme yapar.
-    enable_ner=True verildiğinde Rust ONNX NER motoru ile isim, kurum ve konumları da yakalar.
     """
+    global _SON_NER_HARITA
     if not enable_ner:
+        _SON_NER_HARITA = {}
         return _rust_llm_anonimlestir(metin)
 
     shield = _get_ner_shield(model_repo)
-    # 1. Önce AI NER ile isim, kurum ve konumları yer tutucuya çevir
     ner_anonim, ner_harita = shield.anonymize(metin)
-    # 2. Ardından mevcut Rust regex/KVKK Madde 6 kurallarını uygula
-    sonuc = _rust_llm_anonimlestir(ner_anonim)
+    _SON_NER_HARITA = ner_harita
+    return _rust_llm_anonimlestir(ner_anonim)
 
-    # Mevcut Rust fonksiyonunun dönüş tipine (tuple veya dict/nesne) göre haritayı birleştir
-    if isinstance(sonuc, tuple) and len(sonuc) == 2:
-        final_metin, regex_harita = sonuc
-        if isinstance(regex_harita, dict):
-            birlesik_harita = {**ner_harita, **regex_harita}
-            return final_metin, birlesik_harita
-    return sonuc
+
+def llm_cevabini_coz(yanit: str, ek_harita: dict | None = None) -> str:
+    """
+    Dış LLM'den dönen yanıtı hem Rust çekirdeğindeki hem de AI NER haritasındaki gerçek verilerle geri çözer.
+    """
+    cozulmus = _rust_llm_cevabini_coz(yanit)
+    aktif_harita = ek_harita if ek_harita is not None else _SON_NER_HARITA
+
+    for yer_tutucu, gercek_deger in aktif_harita.items():
+        cozulmus = cozulmus.replace(yer_tutucu, gercek_deger)
+
+    return cozulmus
 
 
 def musteri_cikisi_maskele(
@@ -64,7 +68,6 @@ def musteri_cikisi_maskele(
 ) -> str:
     """
     WhatsApp / Telegram / Müşteri çıkışı için tek yönlü kısmi maskeleme yapar.
-    enable_ner=True verildiğinde yakalanan kişi/kurum adlarını 'A**** Y*****' şeklinde gizler.
     """
     if not enable_ner:
         return _rust_musteri_maskele(metin)
@@ -72,12 +75,10 @@ def musteri_cikisi_maskele(
     shield = _get_ner_shield(model_repo)
     ner_anonim, ner_harita = shield.anonymize(metin)
 
-    # Yer tutucuları kısmi yıldızlı maskeye çevir
     maskeli_metin = ner_anonim
     for yer_tutucu, gercek_deger in ner_harita.items():
         maskeli_metin = maskeli_metin.replace(yer_tutucu, _kismi_maskele(gercek_deger))
 
-    # Kalan TCKN, IBAN, telefon ve KVKK Madde 6 verilerini Rust motoruyla maskele
     return _rust_musteri_maskele(maskeli_metin)
 
 
