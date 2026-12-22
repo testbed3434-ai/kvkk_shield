@@ -4,10 +4,10 @@ build-backend = "maturin"
 
 [project]
 name = "kvkk-shield"
-version = "0.1.0"
-description = "KVKK ve GDPR uyumlu yüksek performanslı Rust + Python veri anonimleştirme ve maskeleme kütüphanesi"
+version = "0.2.0"
+description = "High-performance Rust-backed KVKK data anonymization and NER masking library for LLMs and messaging bots."
 readme = "README.md"
-requires-python = ">=3.8"
+requires-python = ">=3.9"
 license = { text = "MIT" }
 keywords = ["kvkk", "gdpr", "pii", "anonymization", "masking", "llm", "privacy", "rust"]
 classifiers = [

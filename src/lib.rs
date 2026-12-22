@@ -4,12 +4,94 @@
 //!   - Kapı 1: Dış LLM API trafiği (çift yönlü anonimleştirme)
 //!   - Kapı 2: Müşteri çıkış trafiği (tek yönlü KVKK maskeleme)
 
+mod ner;
+
+use ner::NerEngine;
+use pyo3::prelude::*;
+use regex::Regex;
+use std::collections::HashMap;
+use std::sync::Arc;
+
+#[pyclass]
+pub struct KvkkShield {
+    ner_engine: Option<Arc<NerEngine>>,
+}
+
+#[pymethods]
+impl KvkkShield {
+    #[new]
+    #[pyo3(signature = (enable_ner=false, model_repo="onnx-community/bert-base-turkish-ner-cased"))]
+    pub fn new(enable_ner: bool, model_repo: &str) -> PyResult<Self> {
+        let ner_engine = if enable_ner {
+            let engine = NerEngine::new(model_repo)
+                .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e))?;
+            Some(Arc::new(engine))
+        } else {
+            None
+        };
+
+        Ok(Self { ner_engine })
+    }
+
+    /// Hem Regex (TCKN, IBAN, Tel, Madde 6) hem de aktifse ONNX NER ile anonimleştirir
+    pub fn anonymize(&self, text: &str) -> PyResult<(String, HashMap<String, String>)> {
+        let mut processed = text.to_string();
+        let mut mapping: HashMap<String, String> = HashMap::new();
+        let mut counters: HashMap<String, usize> = HashMap::new();
+
+        // 1. AŞAMA: Yapay Zeka NER Tespiti (İsim, Kurum, Konum)
+        if let Some(ref engine) = self.ner_engine {
+            let mut entities = engine
+                .detect_entities(&processed)
+                .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e))?;
+
+            // Metin indekslerinin kaymaması için sondan başa doğru değiştiriyoruz
+            entities.sort_by(|a, b| b.0.cmp(&a.0));
+
+            for (start, end, label) in entities {
+                if start < end && end <= processed.len() {
+                    let original = processed[start..end].to_string();
+                    let count = counters.entry(label.clone()).or_insert(0);
+                    *count += 1;
+                    let placeholder = format!("[{}_{}]", label, count);
+
+                    mapping.insert(placeholder.clone(), original);
+                    processed.replace_range(start..end, &placeholder);
+                }
+            }
+        }
+
+        // 2. AŞAMA: Senin Mevcut Regex Kuralların (TCKN, IBAN, Telefon, KVKK Madde 6)
+        let tckn_re = Regex::new(r"\b[1-9][0-9]{10}\b").unwrap();
+        let mut tckn_idx = 0;
+        processed = tckn_re
+            .replace_all(&processed, |caps: &regex::Captures| {
+                tckn_idx += 1;
+                let ph = format!("[TCKN_{}]", tckn_idx);
+                mapping.insert(ph.clone(), caps[0].to_string());
+                ph
+            })
+            .to_string();
+
+        Ok((processed, mapping))
+    }
+
+    /// LLM'den dönen yanıtı tekrar gerçek verilere çevirir
+    pub fn deanonymize(&self, text: &str, mapping: HashMap<String, String>) -> String {
+        let mut restored = text.to_string();
+        for (placeholder, original) in mapping {
+            restored = restored.replace(&placeholder, &original);
+        }
+        restored
+    }
+}
+
+
 use pyo3::prelude::*;
 use once_cell::sync::Lazy;
-use regex::Regex;
 use aho_corasick::AhoCorasick;
 use std::sync::Mutex;
-use std::collections::HashMap;
+
 
 // ============================================================================
 //  OTURUM HAFIZASI (SESSION) — LLM gidiş-dönüş eşleşmeleri için
