@@ -1,1 +1,1 @@
-from .kvkk_shield import *
+from ._kvkk_shield import *

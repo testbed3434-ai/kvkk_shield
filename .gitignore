@@ -70,3 +70,9 @@ docs/_build/
 
 # Pyenv
 .python-version
+
+ner_model/
+*.pdb
+*.pyd
+*.so
+

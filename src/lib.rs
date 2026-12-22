@@ -20,7 +20,7 @@ pub struct KvkkShield {
 #[pymethods]
 impl KvkkShield {
     #[new]
-    #[pyo3(signature = (enable_ner=false, model_repo="onnx-community/bert-base-turkish-ner-cased"))]
+    #[pyo3(signature = (enable_ner=false, model_repo="akdeniz27/bert-base-turkish-cased-ner-quantized"))]
     pub fn new(enable_ner: bool, model_repo: &str) -> PyResult<Self> {
         let ner_engine = if enable_ner {
             let engine = NerEngine::new(model_repo)
@@ -45,16 +45,21 @@ impl KvkkShield {
                 .detect_entities(&processed)
                 .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e))?;
 
-            // Metin indekslerinin kaymaması için sondan başa doğru değiştiriyoruz
-            entities.sort_by(|a, b| b.0.cmp(&a.0));
-
+            // Önce soldan sağa sıralayıp doğal numaraları (1, 2, 3...) atıyoruz
+            entities.sort_by_key(|a| a.0);
+            let mut numbered_entities: Vec<(usize, usize, String)> = Vec::new();
             for (start, end, label) in entities {
+                let count = counters.entry(label.clone()).or_insert(0);
+                *count += 1;
+                let placeholder = format!("[{}_{}]", label, count);
+                numbered_entities.push((start, end, placeholder));
+            }
+
+            // Metin indekslerinin kaymaması için sondan başa doğru değiştiriyoruz
+            numbered_entities.sort_by(|a, b| b.0.cmp(&a.0));
+            for (start, end, placeholder) in numbered_entities {
                 if start < end && end <= processed.len() {
                     let original = processed[start..end].to_string();
-                    let count = counters.entry(label.clone()).or_insert(0);
-                    *count += 1;
-                    let placeholder = format!("[{}_{}]", label, count);
-
                     mapping.insert(placeholder.clone(), original);
                     processed.replace_range(start..end, &placeholder);
                 }
@@ -1055,7 +1060,8 @@ fn tanimli_isimleri_temizle() -> PyResult<()> {
 // ============================================================================
 
 #[pymodule]
-fn kvkk_shield(m: &Bound<'_, PyModule>) -> PyResult<()> {
+fn _kvkk_shield(m: &Bound<'_, PyModule>) -> PyResult<()> {
+    m.add_class::<KvkkShield>()?;
     m.add_function(wrap_pyfunction!(llm_icin_anonimlestir, m)?)?;
     m.add_function(wrap_pyfunction!(llm_cevabini_coz, m)?)?;
     m.add_function(wrap_pyfunction!(musteri_cikisi_maskele, m)?)?;

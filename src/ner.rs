@@ -4,6 +4,10 @@ use ort::environment::Environment;
 use ort::session::{builder::GraphOptimizationLevel, Session};
 use ort::value::Tensor;
 use std::sync::Mutex;
+use tokenizers::models::wordpiece::WordPiece;
+use tokenizers::normalizers::BertNormalizer;
+use tokenizers::pre_tokenizers::bert::BertPreTokenizer;
+use tokenizers::processors::bert::BertProcessing;
 use tokenizers::Tokenizer;
 
 pub struct NerEngine {
@@ -19,11 +23,32 @@ impl NerEngine {
         let repo = api.model(model_repo.to_string());
 
         let model_path = repo
-            .get("model.onnx")
-            .map_err(|e| format!("model.onnx bulunamadı: {}", e))?;
-        let tokenizer_path = repo
-            .get("tokenizer.json")
-            .map_err(|e| format!("tokenizer.json bulunamadı: {}", e))?;
+            .get("model_quantized.onnx")
+            .or_else(|_| repo.get("model.onnx"))
+            .map_err(|e| format!("ONNX model dosyası bulunamadı: {}", e))?;
+
+        let tokenizer = if let Ok(tok_path) = repo.get("tokenizer.json") {
+            Tokenizer::from_file(tok_path)
+                .map_err(|e| format!("tokenizer.json yüklenemedi: {}", e))?
+        } else {
+            let vocab_path = repo
+                .get("vocab.txt")
+                .map_err(|e| format!("Ne tokenizer.json ne vocab.txt bulunamadı: {}", e))?;
+
+            let wp = WordPiece::from_file(vocab_path.to_str().unwrap_or_default())
+                .unk_token("[UNK]".to_string())
+                .build()
+                .map_err(|e| format!("WordPiece hatası: {}", e))?;
+
+            let mut tok = Tokenizer::new(wp);
+            tok.with_normalizer(Some(BertNormalizer::new(false, false, Some(false), false)));
+            tok.with_pre_tokenizer(Some(BertPreTokenizer));
+            tok.with_post_processor(Some(BertProcessing::new(
+                ("[SEP]".to_string(), 3),
+                ("[CLS]".to_string(), 2),
+            )));
+            tok
+        };
 
         let env = ort::init()
             .with_name("kvkk_shield_ner")
@@ -36,9 +61,6 @@ impl NerEngine {
             .map_err(|e| e.to_string())?
             .commit_from_file(model_path)
             .map_err(|e| e.to_string())?;
-
-        let tokenizer = Tokenizer::from_file(tokenizer_path)
-            .map_err(|e| format!("Tokenizer yüklenemedi: {}", e))?;
 
         let id2label = vec![
             "O", "B-PER", "I-PER", "B-ORG", "I-ORG", "B-LOC", "I-LOC",
@@ -114,17 +136,23 @@ impl NerEngine {
                 .unwrap_or_else(|| "O".to_string());
 
             if let Some(entity_type) = label.strip_prefix("B-") {
-                if let Some(s) = current_start {
-                    entities.push((s, current_end, current_label.clone()));
-                }
-                current_start = Some(start);
-                current_end = end;
-                current_label = match entity_type {
+                let mapped = match entity_type {
                     "PER" => "KISI".to_string(),
                     "ORG" => "KURUM".to_string(),
                     "LOC" => "KONUM".to_string(),
                     other => other.to_string(),
                 };
+                let gap = start.saturating_sub(current_end);
+                if current_start.is_some() && current_label == mapped && (gap == 0 || gap == 1) {
+                    current_end = end;
+                } else {
+                    if let Some(s) = current_start {
+                        entities.push((s, current_end, current_label.clone()));
+                    }
+                    current_start = Some(start);
+                    current_end = end;
+                    current_label = mapped;
+                }
             } else if let Some(entity_type) = label.strip_prefix("I-") {
                 let mapped = match entity_type {
                     "PER" => "KISI",

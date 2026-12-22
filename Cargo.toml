@@ -19,7 +19,7 @@ serde_json = "1.0"
 ort = { version = "2.0.0-rc.9", features = ["download-binaries"] }
 tokenizers = "0.20"
 ndarray = "0.17"
-hf-hub = "0.3"
+hf-hub = "0.4"
 
 [profile.release]
 opt-level = 3
