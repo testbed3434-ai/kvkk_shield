@@ -57,7 +57,11 @@ impl NerEngine {
 
         let session = Session::builder(&env)
             .map_err(|e| e.to_string())?
-            .with_optimization_level(GraphOptimizationLevel::Level3)
+            .with_intra_threads(1)
+            .map_err(|e| e.to_string())?
+            .with_inter_threads(1)
+            .map_err(|e| e.to_string())?
+            .with_optimization_level(GraphOptimizationLevel::Level1)
             .map_err(|e| e.to_string())?
             .commit_from_file(model_path)
             .map_err(|e| e.to_string())?;
