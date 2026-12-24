@@ -1,51 +1,61 @@
-# kvkk-shield
+﻿# kvkk-shield
 
-**KVKK ve GDPR uyumlu, Rust çekirdekli ve yerleşik ONNX Runtime NER destekli yüksek performanslı veri anonimleştirme ve maskeleme kütüphanesi.**
+Rust ve PyO3 tabanlı kişisel veri anonimleştirme ve maskeleme kütüphanesi.
 
-Dış LLM API'lerine (OpenAI, DeepSeek, Groq, Gemini vb.) ve mesajlaşma botlarına (WhatsApp, Telegram) giden hassas müşteri verilerini milisaniye altı hızda korur.
+LLM istekleri ve müşteri mesajları öncesinde hassas verilerin tespit edilmesine yardımcı olur.
 
-## Öne Çıkan Özellikler
-* **Rust + PyO3 Çekirdek:** Yüksek trafikli webhook ve ajan akışlarını bloklamadan milisaniye altı hızda çalışır.
-* **Yerleşik ONNX NER Motoru (`ort`):** Python'da PyTorch/Transformers bağımlılığı olmadan doğrudan Rust içinde Türkçe kişi (`[KISI]`), kurum (`[KURUM]`) ve konum (`[KONUM]`) tespiti yapar.
-* **Çift Yönlü Anonimleştirme:** LLM'e giden veriyi yer tutuculara çevirir, LLM yanıtını tekrar orijinal veriye geri döndürür.
-* **KVKK Madde 6 Uyumu:** TCKN, IBAN, telefon, kredi kartı, yabancı kimlik/pasaport ve özel nitelikli kişisel verileri yakalar.
+ÖNEMLİ: Bu kütüphane tek başına KVKK veya GDPR uyumluluğu sağlamaz.
+
+## Özellikler
+
+- Regex tabanlı kişisel veri tespiti.
+- İsteğe bağlı ONNX NER desteği.
+- LLM için çift yönlü anonimleştirme ve geri çözme.
+- Müşteri çıkışları için tek yönlü maskeleme.
+- Tenant ve oturum bazında süreç içi hafıza.
+- Tenant bazında kayıtlı isim yönetimi.
+
+## Güvenlik
+
+tenant_id ve session_id uygulamanın doğrulanmış sunucu tarafı kimlik doğrulama sisteminden alınmalıdır.
+İstemciden gelen doğrulanmamış tenant kimliğine güvenilmemelidir.
+Bu kütüphane tenant yetkilendirmesini kendisi yapmaz.
+
+Oturum verileri şu an süreç içi bellekte tutulur. Çoklu worker veya sunucu ortamında ortak depo olmadan oturum sürekliliği garanti edilmez.
 
 ## Kurulum
 
-```bash
-pip install kvkk-shield
+```powershell
+python -m pip install .
 ```
 
 ## Kullanım
 
-### 1. Hızlı Mod (Sadece Regex + KVKK Madde 6 Sözlüğü)
+Tenant ve oturum kimlikleri doğrulanmış sunucu tarafı uygulama bağlamından alınmalıdır.
+
 ```python
-import kvkk_shield
-
-# Dış LLM API trafiği için çift yönlü anonimleştirme
-anonim = kvkk_shield.llm_icin_anonimlestir("TCKN: 12345678950, IBAN: TR330006100519786457841326")
-cevap = kvkk_shield.llm_cevabini_coz("Sayın müşterimiz, [TCKN_1] numaralı kaydınız onaylandı.")
-
-# Müşteri / WhatsApp / Telegram çıkış maskeleme
-maskeli = kvkk_shield.musteri_cikisi_maskele("Tel: 05321234567, TCKN: 12345678950")
+import kvkk_shield as ks
+tenant_id = authenticated_context.tenant_id
+session_id = conversation.id
+metin = "TCKN: 12345678950"
+anonim, ner_harita = ks.llm_icin_anonimlestir(tenant_id, session_id, metin)
+# Anonim metni LLM servisine gönderin.
+# Geri çözme: ks.llm_cevabini_coz(tenant_id, session_id, llm_yaniti, ner_harita)
+maskeli = ks.musteri_cikisi_maskele(tenant_id, metin)
 ```
 
-### 2. Yapay Zeka NER Modu (`enable_ner=True`)
-*(İlk çalışmada Türkçe quantized ONNX NER modelini otomatik olarak önbelleğe indirir.)*
+## NER ve Veri Yönetimi
 
+NER destekli anonimleştirme:
 ```python
-import kvkk_shield
+anonim, ner_harita = ks.llm_icin_anonimlestir(tenant_id, session_id, metin, enable_ner=True)
+# Geri çözme aynı haritayla yapılır.
+cozulmus = ks.llm_cevabini_coz(tenant_id, session_id, llm_yaniti, ner_harita)
+```
 
-metin = "Müvekkil Mehmet Demir, 12345678950 TCKN ile Kadıköy şubesine başvurdu."
-
-# LLM için hem isim/kurum hem TCKN anonimleştirme ve geri çözme
-anonim = kvkk_shield.llm_icin_anonimlestir(metin, enable_ner=True)
-# -> "Müvekkil [KISI_1], [TCKN_1] TCKN ile [KONUM_1] şubesine başvurdu."
-
-cozulmus = kvkk_shield.llm_cevabini_coz("Sayın [KISI_1], [KONUM_1] başvurunuz alındı.")
-# -> "Sayın Mehmet Demir, Kadıköy başvurunuz alındı."
-
-# Müşteri çıkışı için kısmi yıldızlı maskeleme
-maskeli = kvkk_shield.musteri_cikisi_maskele(metin, enable_ner=True)
-# -> "Müvekkil M***** D****, 1********** TCKN ile K****** şubesine başvurdu."
+Tenant bazında isim yönetimi:
+```python
+ks.musteri_tanimla(tenant_id, "Ahmet Yılmaz")
+ks.tanimli_isimleri_temizle(tenant_id)
+ks.oturumu_temizle(tenant_id, session_id)
 ```

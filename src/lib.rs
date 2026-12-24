@@ -141,8 +141,25 @@ impl Session {
     }
 }
 
-static SESSION: Lazy<Mutex<Session>> = Lazy::new(|| Mutex::new(Session::new()));
-static REGISTERED_NAMES: Lazy<Mutex<Vec<String>>> = Lazy::new(|| Mutex::new(Vec::new()));
+static SESSIONS: Lazy<Mutex<HashMap<(String, String), Arc<Mutex<Session>>>>> = Lazy::new(|| Mutex::new(HashMap::new()));
+static REGISTERED_NAMES: Lazy<Mutex<HashMap<String, Vec<String>>>> = Lazy::new(|| Mutex::new(HashMap::new()));
+
+fn validate_identifier(value: &str, label: &str) -> PyResult<()> {
+    if value.trim().is_empty() || value.len() > 128 || value.chars().any(|c| c.is_control()) {
+        return Err(pyo3::exceptions::PyValueError::new_err(format!("Geçersiz {} değeri.", label)));
+    }
+    Ok(())
+}
+
+fn session_for(tenant_id: &str, session_id: &str) -> Arc<Mutex<Session>> {
+    let key = (tenant_id.to_string(), session_id.to_string());
+    let mut sessions = SESSIONS.lock().unwrap();
+    sessions.entry(key).or_insert_with(|| Arc::new(Mutex::new(Session::new()))).clone()
+}
+
+fn registered_names_for(tenant_id: &str) -> Vec<String> {
+    REGISTERED_NAMES.lock().unwrap().get(tenant_id).cloned().unwrap_or_default()
+}
 
 // ============================================================================
 //  REGEX DESENLERİ
@@ -229,26 +246,22 @@ static SENSITIVE_TERMS: Lazy<Vec<&'static str>> = Lazy::new(|| {
         "diyaliz", "organ yetmezliği", "böbrek yetmezliği", "karaciğer",
         "pandemi", "salgın", "bulaşıcı hastalık", "alerji", "alerjik",
         "rapor", "sağlık raporu", "istirahat raporu", "maluliyet",
-        // ---- Türkçe biyometrik ----
-        "parmak izi", "retina", "iris", "yüz tanıma", "ses tanıma",
-        "biyometrik", "imza örneği", "avuç içi",
+        // Biyometrik terimler bağlam kurallarıyla tespit edilir.
         // ---- Türkçe adli ----
-        "sabıka", "sabıka kaydı", "adli sicil", "hükümlü", "mahkum", "tutuklu",
-        "icra", "icra takibi", "haciz", "dava", "davacı", "davalı", "sanık",
-        "şüpheli", "mağdur", "tanık", "beraat", "mahkumiyet", "ceza",
-        "gözaltı", "tutuklama", "arama kararı", "yakalama",
+        "sabıka kaydı", "adli sicil", "hükümlü", "mahkumiyet", "mahkûmiyet",
+        "ceza mahkumiyeti", "ceza mahkûmiyeti", "güvenlik tedbiri",
         // ---- Türkçe sendika / dernek ----
-        "sendika", "sendika üyeliği", "dernek", "vakıf", "meslek odası",
-        "üyelik", "üye kaydı",
+        "sendika üyeliği", "sendika üyesi", "dernek üyeliği", "dernek üyesi", "vakıf üyeliği", "vakıf üyesi",
+        "üye kaydı",
         // ---- Türkçe din / inanç ----
-        "din", "dini inanç", "mezhep", "sünni", "alevi", "şii", "cehri",
+        "din", "dini inanç", "mezhep", "mezhebi", "mezhebine", "mezhebinden", "sünni", "alevi", "şii", "cehri",
         "yezidi", "hristiyan", "ortodoks", "katolik", "protestan", "musevi",
         "yahudi", "budist", "hindu", "ateist", "agnostik", "deist",
         "felsefi inanç", "inanç", "ibadet", "namaz", "oruç", "hac",
         "kilise", "cami", "havra", "islam", "hristiyanlık", "musevilik",
         // ---- Türkçe siyasi ----
-        "siyasi parti", "parti üyeliği", "parti üyesi", "siyasi görüş",
-        "siyasi faaliyet", "seçim", "propaganda",
+        "parti üyeliği", "parti üyesi", "siyasi görüş", "siyasi düşünce",
+        "siyasi partiye destek", "siyasi partiyi destekliyor", "siyasi partiye karşı",
         // ---- Türkçe etnik ----
         "etnik köken", "etnik kimlik", "ırk", "kürt", "türk", "arap",
         "ermeni", "rum", "yahudi", "çerkes", "boşnak", "arnavut", "azeri",
@@ -268,16 +281,13 @@ static SENSITIVE_TERMS: Lazy<Vec<&'static str>> = Lazy::new(|| {
         "disability", "genetic", "dna test", "chromosome", "hereditary",
         "dialysis", "organ failure", "kidney failure", "liver", "pandemic",
         "epidemic", "infectious disease", "allergy", "allergic",
-        // ---- English biometric ----
-        "fingerprint", "retina", "iris", "facial recognition",
-        "voice recognition", "biometric", "palm print",
+        // Biometric terms are detected using contextual rules.
         // ---- English criminal ----
-        "criminal record", "convict", "prisoner", "detainee", "foreclosure",
-        "lawsuit", "plaintiff", "defendant", "suspect", "victim", "witness",
-        "acquittal", "conviction", "penalty", "detention", "arrest warrant",
+        "criminal record", "convicted person", "conviction", "final conviction",
+        "criminal conviction", "security measure",
         // ---- English union / association ----
-        "union", "union membership", "association", "foundation", "chamber",
-        "membership", "member",
+        "union membership", "union member", "member of a union", "association membership", "association member", "member of an association", "foundation membership", "foundation member",
+
         // ---- English religious ----
         "religion", "religious belief", "sect", "sunni", "shia", "christian",
         "orthodox", "catholic", "protestant", "jewish", "buddhist", "hindu",
@@ -285,8 +295,8 @@ static SENSITIVE_TERMS: Lazy<Vec<&'static str>> = Lazy::new(|| {
         "prayer", "fasting", "pilgrimage", "church", "mosque", "synagogue",
         "islam", "christianity", "judaism",
         // ---- English political ----
-        "political party", "party membership", "political opinion",
-        "political activity", "election", "vote",
+        "party membership", "member of a political party", "political opinion",
+        "political belief", "supports a political party", "opposes a political party",
         // ---- English ethnic ----
         "ethnic origin", "ethnic identity", "race", "kurdish", "turkish",
         "arab", "armenian", "greek", "circassian", "bosnian", "albanian", "azeri",
@@ -444,6 +454,7 @@ struct Finding {
 fn detect_addresses(text: &str) -> Vec<Finding> {
     let mut findings = Vec::new();
     let chars: Vec<char> = text.chars().collect();
+    let email_starts: Vec<usize> = RE_EMAIL.find_iter(text).map(|e| text[..e.start()].chars().count()).collect();
     for m in RE_ADRES_KW.find_iter(text) {
         // byte offset -> char offset (Türkçe karakterler için)
         let byte_start = m.start();
@@ -469,7 +480,8 @@ fn detect_addresses(text: &str) -> Vec<Finding> {
         let mut end = char_end;
         let mut words_fwd = 0;
         while end < chars.len() && words_fwd < 8 {
-            if chars[end] == '\n' || chars[end] == '\r' {
+            if email_starts.iter().any(|&email_start| email_start >= char_end && end >= email_start) { break; }
+            if chars[end] == '\n' || chars[end] == '\r' || chars[end] == '.' || chars[end] == '!' || chars[end] == '?' {
                 break;
             }
             if chars[end].is_whitespace() {
@@ -509,7 +521,7 @@ fn detect_names(text: &str) -> Vec<Finding> {
             let lw = w.to_lowercase();
             dict.iter().any(|n| n.to_lowercase() == lw)
         });
-        if has_dict || words.len() <= 3 {
+        if has_dict && !SENSITIVE_AC.is_match(s) {
             findings.push(Finding {
                 start: m.start(),
                 end: m.end(),
@@ -530,7 +542,7 @@ fn detect_names(text: &str) -> Vec<Finding> {
             let lw = w.to_lowercase();
             dict.iter().any(|n| n.to_lowercase() == lw)
         });
-        if has_dict {
+        if has_dict && !SENSITIVE_AC.is_match(s) {
             findings.push(Finding {
                 start: m.start(),
                 end: m.end(),
@@ -542,7 +554,37 @@ fn detect_names(text: &str) -> Vec<Finding> {
     findings
 }
 
-fn detect_all(text: &str) -> Vec<Finding> {
+static RE_PERSONAL_CLOTHING_VALUE: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)\bkişinin\s+(?:günlük\s+)?kıyafet(?:i|inin)\s*[:=]?\s+\p{L}{2,24}\b").unwrap()
+});
+static RE_CLOTHING_CONTEXT: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)\b(?:(?:kişinin|kişiye\s+ait)\s+)?kılık\s+ve\s+kıyafet\s+(?:bilgisi|verisi|kaydı|tercihi)\b").unwrap()
+});
+static RE_SEX_LIFE_CONTEXT: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)\b(?:(?:kişinin|kişiye\s+ait)\s+)?cinsel\s+hayat(?:ı|ına|ında)?\s+(?:bilgisi|verisi|kaydı|öyküsü|hakkında|ilişkin|dair)\b").unwrap()
+});
+static RE_SEX_LIFE_EN: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)\b(?:personal\s+)?(?:sex|sexual)\s+life\s+(?:information|data|history|details)\b").unwrap()
+});
+static RE_CLOTHING_EN: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)\bpersonal\s+(?:clothing|dress|attire)\s+(?:information|data|details)\b").unwrap()
+});
+static RE_BIOMETRIC_TR_DATA: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)\b(?:parmak izi|retina|iris|yüz tanıma|ses tanıma|avuç içi|imza örneği)(?:(?:\s*,\s*|\s+ve\s+|\s+ile\s+)(?:parmak izi|retina|iris|yüz tanıma|ses tanıma|avuç içi|imza örneği))*\s+(?:biyometrik\s+)?veri(?:si|leri)?\b").unwrap()
+});
+static RE_BIOMETRIC_EN_DATA: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)\b(?:fingerprint|retina|iris|facial recognition|voice recognition|palm print)(?:(?:\s*,\s*|\s+and\s+|\s+or\s+)(?:fingerprint|retina|iris|facial recognition|voice recognition|palm print))*\s+(?:biometric\s+)?data\b").unwrap()
+});
+static RE_BIOMETRIC_TR_ID: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)\b(?:(?:kişinin|kişiye\s+ait)\s+)?(?:parmak izi|yüzü|retinası|irisi|avuç içi|ses örneği)\s+(?:(?:biyometrik\s+)?kimlik\s+)?(?:doğrulama|tespit|tanıma)\p{L}*\b").unwrap()
+});
+static RE_BIOMETRIC_EN_ID: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)\b(?:face|fingerprint|retina|iris|palm print|voiceprint)\s+(?:is\s+)?used\s+for\s+(?:identity\s+)?(?:verification|authentication|identification)\b").unwrap()
+});
+static RE_COORDINATED_MEMBERSHIP: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)\bmembers?\s+of\s+(?:(?:a|an|the)\s+)?(?:political\s+party|union|association|foundation)\s+(?:and|or)\s+(?:(?:a|an|the)\s+)?(?:political\s+party|union|association|foundation)\b").unwrap()
+});
+fn detect_all(text: &str, registered_names: &[String]) -> Vec<Finding> {
     let mut findings: Vec<Finding> = Vec::new();
 
     // --- TCKN ---
@@ -601,7 +643,9 @@ fn detect_all(text: &str) -> Vec<Finding> {
         if digits.len() == 15 {
             continue;
         }
-        if luhn_valid(&digits) {
+        let prefix = text[..m.start()].chars().rev().take(48).collect::<Vec<_>>().into_iter().rev().collect::<String>().to_lowercase();
+        let has_card_context = prefix.contains("kart") || prefix.contains("card") || prefix.contains("credit") || prefix.contains("debit");
+        if luhn_valid(&digits) || has_card_context {
             findings.push(Finding {
                 start: m.start(),
                 end: m.end(),
@@ -712,7 +756,14 @@ fn detect_all(text: &str) -> Vec<Finding> {
     // --- Hassas Veri (Aho-Corasick) ---
     for mat in SENSITIVE_AC.find_iter(text) {
         let start = mat.start();
-        let end = mat.end();
+        let mut end = mat.end();
+        for (offset, ch) in text[end..].char_indices() {
+            if ch.is_alphanumeric() {
+                end = mat.end() + offset + ch.len_utf8();
+            } else {
+                break;
+            }
+        }
         // Sadece kelime başında eşleş (Türkçe ekleri yakalamak için)
         let before_ok = start == 0
             || !text[..start]
@@ -730,6 +781,14 @@ fn detect_all(text: &str) -> Vec<Finding> {
         }
     }
 
+    for m in RE_CLOTHING_CONTEXT.find_iter(text).chain(RE_PERSONAL_CLOTHING_VALUE.find_iter(text)).chain(RE_SEX_LIFE_CONTEXT.find_iter(text)).chain(RE_SEX_LIFE_EN.find_iter(text)).chain(RE_CLOTHING_EN.find_iter(text)).chain(RE_BIOMETRIC_TR_DATA.find_iter(text)).chain(RE_BIOMETRIC_EN_DATA.find_iter(text)).chain(RE_BIOMETRIC_TR_ID.find_iter(text)).chain(RE_BIOMETRIC_EN_ID.find_iter(text)) {
+        findings.push(Finding { start: m.start(), end: m.end(), kind: "HASSAS_VERI", text: m.as_str().to_string() });
+    }
+    for m in RE_COORDINATED_MEMBERSHIP.find_iter(text) {
+        findings.push(Finding {
+            start: m.start(), end: m.end(), kind: "HASSAS_VERI", text: m.as_str().to_string(),
+        });
+    }
     // --- Adres (sezgisel) ---
     for a in detect_addresses(text) {
         findings.push(a);
@@ -740,11 +799,10 @@ fn detect_all(text: &str) -> Vec<Finding> {
         findings.push(n);
     }
 
-    // --- Kullanıcı tanımlı isimler (musteri_tanimla ile eklenen) ---
-    let registered = REGISTERED_NAMES.lock().unwrap().clone();
-    for name in registered {
+    // --- Tenant'e ait kullanıcı tanımlı isimler ---
+    for name in registered_names {
         let mut search_start = 0usize;
-        while let Some(rel) = text[search_start..].find(&name) {
+        while let Some(rel) = text[search_start..].find(name.as_str()) {
             let abs_start = search_start + rel;
             let abs_end = abs_start + name.len();
             findings.push(Finding {
@@ -764,9 +822,9 @@ fn detect_all(text: &str) -> Vec<Finding> {
 //  ÖRTÜŞME ÇÖZÜMLEME + DEĞİŞTİRME UYGULAMA
 // ============================================================================
 
-fn resolve_and_apply<F>(text: &str, mut findings: Vec<Finding>, replacer: F) -> String
+fn resolve_and_apply<F>(text: &str, mut findings: Vec<Finding>, mut replacer: F) -> String
 where
-    F: Fn(&Finding) -> String,
+    F: FnMut(&Finding) -> String,
 {
     // Aynı başlangıçta uzun olanı tercih et, sonra başlangıca göre sırala
     findings.sort_by(|a, b| a.start.cmp(&b.start).then(b.end.cmp(&a.end)));
@@ -782,19 +840,21 @@ where
     }
 
     // Sondan başa doğru değiştir (indeks kayması olmasın)
+    let replacements: Vec<(usize, usize, String)> = selected
+        .iter()
+        .map(|f| (f.start, f.end, replacer(f)))
+        .collect();
     let mut result = text.to_string();
-    for f in selected.iter().rev() {
-        let replacement = replacer(f);
-        result.replace_range(f.start..f.end, &replacement);
+    for (start, end, replacement) in replacements.into_iter().rev() {
+        result.replace_range(start..end, &replacement);
     }
     result
 }
 
 // ============================================================================
 //  ANONİMLEŞTİRME (Kapı 1) — etiketleme
-// ============================================================================
-
-fn anonim_replacer(f: &Finding) -> String {
+// =========================================================================
+fn anonim_replacer(f: &Finding, session: &mut Session) -> String {
     let kind = match f.kind {
         "TCKN" => "TCKN",
         "YKN" => "YKN",
@@ -812,7 +872,6 @@ fn anonim_replacer(f: &Finding) -> String {
         "KISI" => "KISI",
         other => other,
     };
-    let mut session = SESSION.lock().unwrap();
     session.tag_for(kind, &f.text)
 }
 
@@ -965,15 +1024,8 @@ fn mask_plaka(s: &str) -> String {
 }
 
 fn mask_sensitive(s: &str) -> String {
-    // Hassas veriyi tamamen gizle, sadece ilk 2 harf
-    let chars: Vec<char> = s.chars().collect();
-    if chars.len() <= 2 {
-        return "[KVKK HASSAS VERİ]".to_string();
-    }
-    format!(
-        "{}{}*** [KVKK HASSAS VERİ]",
-        chars[0], chars[1]
-    )
+    // Özel nitelikli veriyi tamamen gizle
+    "[KVKK HASSAS VERİ]".to_string()
 }
 
 fn maskeleme_replacer(f: &Finding) -> String {
@@ -1004,60 +1056,70 @@ fn maskeleme_replacer(f: &Finding) -> String {
 /// Tespit edilen tüm kişisel/özel verileri benzersiz etiketlerle değiştirir
 /// ve eşleşmeleri oturum hafızasında saklar.
 #[pyfunction]
-fn llm_icin_anonimlestir(metin: String) -> PyResult<String> {
-    let findings = detect_all(&metin);
-    let result = resolve_and_apply(&metin, findings, anonim_replacer);
+fn llm_icin_anonimlestir(tenant_id: String, session_id: String, metin: String) -> PyResult<String> {
+    validate_identifier(&tenant_id, "tenant_id")?;
+    validate_identifier(&session_id, "session_id")?;
+    let registered_names = registered_names_for(&tenant_id);
+    let findings = detect_all(&metin, &registered_names);
+    let session = session_for(&tenant_id, &session_id);
+    let mut session_guard = session.lock().map_err(|_| pyo3::exceptions::PyRuntimeError::new_err("Oturum kilidi kullanılamıyor."))?;
+    let result = resolve_and_apply(&metin, findings, |f| anonim_replacer(f, &mut session_guard));
     Ok(result)
 }
 
-/// Kapı 1 — LLM'den dönen yanıttaki etiketleri orijinal verilere çevirir.
 #[pyfunction]
-fn llm_cevabini_coz(metin: String) -> PyResult<String> {
-    let session = SESSION.lock().unwrap();
-    Ok(session.coz(&metin))
+fn llm_cevabini_coz(tenant_id: String, session_id: String, metin: String) -> PyResult<String> {
+    validate_identifier(&tenant_id, "tenant_id")?;
+    validate_identifier(&session_id, "session_id")?;
+    let session = session_for(&tenant_id, &session_id);
+    let session_guard = session.lock().map_err(|_| pyo3::exceptions::PyRuntimeError::new_err("Oturum kilidi kullanılamıyor."))?;
+    Ok(session_guard.coz(&metin))
 }
 
-/// Kapı 2 — Müşteri / WhatsApp / Telegram çıkış trafiği için
-/// tek yönlü KVKK maskeleme yapar (oturum hafızası kullanmaz).
 #[pyfunction]
-fn musteri_cikisi_maskele(metin: String) -> PyResult<String> {
-    let findings = detect_all(&metin);
+fn musteri_cikisi_maskele(tenant_id: String, metin: String) -> PyResult<String> {
+    validate_identifier(&tenant_id, "tenant_id")?;
+    let registered_names = registered_names_for(&tenant_id);
+    let findings = detect_all(&metin, &registered_names);
     let result = resolve_and_apply(&metin, findings, maskeleme_replacer);
     Ok(result)
 }
 
-/// Kullanıcının açıkça tanımladığı isim/soyismi kaydeder.
-/// Sonraki taramalarda bu isim(ler) kesin olarak KISI olarak yakalanır.
 #[pyfunction]
-fn musteri_tanimla(ad_soyad: String) -> PyResult<()> {
-    let mut reg = REGISTERED_NAMES.lock().unwrap();
+fn musteri_tanimla(tenant_id: String, ad_soyad: String) -> PyResult<()> {
+    validate_identifier(&tenant_id, "tenant_id")?;
     let trimmed = ad_soyad.trim().to_string();
-    if !trimmed.is_empty() && !reg.contains(&trimmed) {
-        reg.push(trimmed);
+    if trimmed.is_empty() {
+        return Err(pyo3::exceptions::PyValueError::new_err("İsim boş olamaz."));
+    }
+    let mut all_names = REGISTERED_NAMES.lock().map_err(|_| pyo3::exceptions::PyRuntimeError::new_err("İsim kayıt kilidi kullanılamıyor."))?;
+    let tenant_names = all_names.entry(tenant_id).or_default();
+    if !tenant_names.contains(&trimmed) {
+        tenant_names.push(trimmed);
     }
     Ok(())
 }
 
-/// Oturum hafızasını (etiket eşleşmelerini) temizler.
-/// Yeni bir LLM konuşma oturumu başlamadan önce çağrılmalıdır.
 #[pyfunction]
-fn oturumu_temizle() -> PyResult<()> {
-    let mut session = SESSION.lock().unwrap();
-    *session = Session::new();
+fn oturumu_temizle(tenant_id: String, session_id: String) -> PyResult<()> {
+    validate_identifier(&tenant_id, "tenant_id")?;
+    validate_identifier(&session_id, "session_id")?;
+    let key = (tenant_id, session_id);
+    let mut sessions = SESSIONS.lock().map_err(|_| pyo3::exceptions::PyRuntimeError::new_err("Oturum kayıt kilidi kullanılamıyor."))?;
+    if let Some(session) = sessions.remove(&key) {
+        let mut session_guard = session.lock().map_err(|_| pyo3::exceptions::PyRuntimeError::new_err("Oturum kilidi kullanılamıyor."))?;
+        *session_guard = Session::new();
+    }
     Ok(())
 }
 
-/// Kayıtlı kullanıcı tanımlı isimleri temizler.
 #[pyfunction]
-fn tanimli_isimleri_temizle() -> PyResult<()> {
-    let mut reg = REGISTERED_NAMES.lock().unwrap();
-    reg.clear();
+fn tanimli_isimleri_temizle(tenant_id: String) -> PyResult<()> {
+    validate_identifier(&tenant_id, "tenant_id")?;
+    let mut all_names = REGISTERED_NAMES.lock().map_err(|_| pyo3::exceptions::PyRuntimeError::new_err("İsim kayıt kilidi kullanılamıyor."))?;
+    all_names.remove(&tenant_id);
     Ok(())
 }
-
-// ============================================================================
-//  PYO3 MODÜL TANIMI
-// ============================================================================
 
 #[pymodule]
 fn _kvkk_shield(m: &Bound<'_, PyModule>) -> PyResult<()> {
