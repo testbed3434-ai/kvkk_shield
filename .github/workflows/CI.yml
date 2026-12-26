@@ -137,7 +137,24 @@ jobs:
       - name: Run existing Rust/Python end-to-end suite
         run: |
           cd "$RUNNER_TEMP"
-          python "$GITHUB_WORKSPACE/test_e2e.py"
+          python - <<'PY_E2E'
+          import os
+          import runpy
+          import sys
+          from pathlib import Path
+
+          workspace = Path(os.environ["GITHUB_WORKSPACE"]).resolve()
+          python_source = (workspace / "python").resolve()
+          sys.path.insert(0, str(python_source))
+
+          import kvkk_shield
+          expected = (python_source / "kvkk_shield" / "__init__.py").resolve()
+          actual = Path(kvkk_shield.__file__).resolve()
+          print(f"E2E package: {actual}")
+          assert actual == expected, f"E2E imported wrong package: {actual}"
+
+          runpy.run_path(str(workspace / "test_e2e.py"), run_name="__main__")
+          PY_E2E
 
   release:
     name: Release
