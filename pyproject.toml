@@ -4,10 +4,16 @@ build-backend = "maturin"
 
 [project]
 name = "kvkk-shield"
-version = "0.3.0"
+version = "0.3.1"
 description = "High-performance Rust-backed KVKK data anonymization and NER masking library for LLMs and messaging bots."
+dependencies = [
+    "huggingface-hub>=0.30,<2",
+    "numpy>=1.26,<3",
+    "onnxruntime>=1.31,<1.33",
+    "tokenizers>=0.20,<1",
+]
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 license = { text = "MIT" }
 keywords = ["kvkk", "gdpr", "pii", "anonymization", "masking", "llm", "privacy", "rust"]
 classifiers = [
@@ -19,5 +25,6 @@ classifiers = [
 ]
 
 [tool.maturin]
+python-source = "python"
 features = ["pyo3/extension-module"]
 module-name = "kvkk_shield._kvkk_shield"

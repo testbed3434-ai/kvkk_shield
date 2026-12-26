@@ -4,84 +4,47 @@
 //!   - Kapı 1: Dış LLM API trafiği (çift yönlü anonimleştirme)
 //!   - Kapı 2: Müşteri çıkış trafiği (tek yönlü KVKK maskeleme)
 
-mod ner;
-
-use ner::NerEngine;
 use pyo3::prelude::*;
 use regex::Regex;
 use std::collections::HashMap;
 use std::sync::Arc;
 
 #[pyclass]
-pub struct KvkkShield {
-    ner_engine: Option<Arc<NerEngine>>,
-}
+pub struct KvkkShield {}
 
 #[pymethods]
 impl KvkkShield {
     #[new]
     #[pyo3(signature = (enable_ner=false, model_repo="akdeniz27/bert-base-turkish-cased-ner-quantized"))]
     pub fn new(enable_ner: bool, model_repo: &str) -> PyResult<Self> {
-        let ner_engine = if enable_ner {
-            let engine = NerEngine::new(model_repo)
-                .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e))?;
-            Some(Arc::new(engine))
-        } else {
-            None
-        };
-
-        Ok(Self { ner_engine })
+        let _ = model_repo;
+        // NER is hosted by the Python ONNX worker in 0.3.1. Keeping ORT out of
+        // this extension prevents a native NER crash from taking down the API.
+        if enable_ner {
+            return Err(pyo3::exceptions::PyRuntimeError::new_err(
+                "Rust içi NER devre dışı. NER için kvkk_shield.KvkkShield veya llm_icin_anonimlestir(..., enable_ner=True) kullanın.",
+            ));
+        }
+        Ok(Self {})
     }
 
-    /// Hem Regex (TCKN, IBAN, Tel, Madde 6) hem de aktifse ONNX NER ile anonimleştirir
+    /// Rust çekirdeğinin regex tabanlı TCKN anonimleştirmesi.
     pub fn anonymize(&self, text: &str) -> PyResult<(String, HashMap<String, String>)> {
         let mut processed = text.to_string();
         let mut mapping: HashMap<String, String> = HashMap::new();
-        let mut counters: HashMap<String, usize> = HashMap::new();
-
-        // 1. AŞAMA: Yapay Zeka NER Tespiti (İsim, Kurum, Konum)
-        if let Some(ref engine) = self.ner_engine {
-            let mut entities = engine
-                .detect_entities(&processed)
-                .map_err(|e| pyo3::exceptions::PyRuntimeError::new_err(e))?;
-
-            // Önce soldan sağa sıralayıp doğal numaraları (1, 2, 3...) atıyoruz
-            entities.sort_by_key(|a| a.0);
-            let mut numbered_entities: Vec<(usize, usize, String)> = Vec::new();
-            for (start, end, label) in entities {
-                let count = counters.entry(label.clone()).or_insert(0);
-                *count += 1;
-                let placeholder = format!("[{}_{}]", label, count);
-                numbered_entities.push((start, end, placeholder));
-            }
-
-            // Metin indekslerinin kaymaması için sondan başa doğru değiştiriyoruz
-            numbered_entities.sort_by(|a, b| b.0.cmp(&a.0));
-            for (start, end, placeholder) in numbered_entities {
-                if start < end && end <= processed.len() {
-                    let original = processed[start..end].to_string();
-                    mapping.insert(placeholder.clone(), original);
-                    processed.replace_range(start..end, &placeholder);
-                }
-            }
-        }
-
-        // 2. AŞAMA: Senin Mevcut Regex Kuralların (TCKN, IBAN, Telefon, KVKK Madde 6)
-        let tckn_re = Regex::new(r"\b[1-9][0-9]{10}\b").unwrap();
         let mut tckn_idx = 0;
-        processed = tckn_re
+        processed = RE_TCKN
             .replace_all(&processed, |caps: &regex::Captures| {
                 tckn_idx += 1;
-                let ph = format!("[TCKN_{}]", tckn_idx);
-                mapping.insert(ph.clone(), caps[0].to_string());
-                ph
+                let placeholder = format!("[TCKN_{}]", tckn_idx);
+                mapping.insert(placeholder.clone(), caps[0].to_string());
+                placeholder
             })
             .to_string();
-
         Ok((processed, mapping))
     }
 
-    /// LLM'den dönen yanıtı tekrar gerçek verilere çevirir
+    /// LLM'den dönen yanıtı tekrar gerçek verilere çevirir.
     pub fn deanonymize(&self, text: &str, mapping: HashMap<String, String>) -> String {
         let mut restored = text.to_string();
         for (placeholder, original) in mapping {

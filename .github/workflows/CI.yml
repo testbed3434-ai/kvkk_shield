@@ -92,11 +92,34 @@ jobs:
           name: wheels-sdist
           path: dist
 
+  tests-arm64:
+    name: ARM64 runtime and unit tests
+    runs-on: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install package and runtime dependencies
+        run: |
+          python -m pip install --upgrade pip maturin
+          python -m pip install -e .
+      - name: Run NER masking and worker protocol unit tests
+        run: python -m unittest discover -s tests -v
+      - name: Run real ONNX NER worker smoke test
+        env:
+          TOKENIZERS_PARALLELISM: "false"
+          HF_HUB_DISABLE_TELEMETRY: "1"
+        run: python tests/ner_runtime_arm64_smoke.py
+      - name: Run existing Rust/Python end-to-end suite
+        run: python test_e2e.py
+
   release:
     name: Release
     runs-on: ubuntu-latest
     if: ${{ startsWith(github.ref, 'refs/tags/') }}
-    needs: [linux, windows, macos, sdist]
+    needs: [linux, windows, macos, sdist, tests-arm64]
     permissions:
       id-token: write
       contents: write

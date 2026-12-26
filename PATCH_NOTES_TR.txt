@@ -1,0 +1,23 @@
+KVKK SHIELD 0.3.1 - NER SEGFAULT DAYANIKLILIK YAMASI
+
+Bu ZIP, Cargo/maturin için standart kaynak dizinleriyle düzenlenmiştir:
+- Rust crate: src/lib.rs
+- Python paketi: python/kvkk_shield/
+- CI workflow: .github/workflows/ci.yml
+
+Temel değişiklik:
+- Rust uzantısının içindeki ort/ONNX Runtime bağımlılığı çıkarıldı.
+- NER Python onnxruntime ile ayrı bir worker sürecinde çalışır.
+- Worker segfault alırsa ana uygulama süreci ayakta kalır.
+- NER etkinleştirilmiş çağrı worker başarısızlığında exception verir; sessizce maskesiz metin döndürmez.
+- ONNX Runtime, Hugging Face Hub, Tokenizers ve NumPy proje bağımlılıkları olarak tanımlandı.
+- NER metni 512 token'lık örtüşmeli pencerelerle işler.
+
+UYGULAMA:
+Bu ZIP'i mevcut Git deposunun köküne açıp dosyaları karşılık gelen yollarla değiştirin.
+Eski kök dizindeki lib.rs/ner.rs gibi dosyalar Cargo standart düzeninde kullanılmaz; yeni Rust dosyası src/lib.rs'dir.
+GitHub Actions workflow dosyası .github/workflows/ci.yml konumundadır.
+
+Bu kaynak paketi burada Python sözdizimi, TOML metadata ve NER maskeleme birim testleriyle kontrol edildi.
+ARM64 ONNX model yükleme / gerçek inference testi bu çalışma ortamında yapılmadı; GitHub Actions'taki tests-arm64 işi bunun için eklendi.
+0.3.1 sürümü PyPI'ye yüklenmeden, GitHub Actions ARM64 job'u PASS olmadan canlı uygulamanın kvkk-shield bağımlılığını yükseltmeyin.
