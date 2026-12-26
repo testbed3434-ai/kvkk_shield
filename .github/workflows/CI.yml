@@ -95,6 +95,10 @@ jobs:
   tests-arm64:
     name: ARM64 runtime and unit tests
     runs-on: ubuntu-24.04-arm
+    # Avoid the legacy repository-root kvkk_shield/ package shadowing
+    # the maturin python-source package at python/kvkk_shield.
+    env:
+      PYTHONPATH: ${{ github.workspace }}/python
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -105,15 +109,35 @@ jobs:
         run: |
           python -m pip install --upgrade pip maturin
           python -m pip install -e .
+      - name: Verify package import resolves to maturin Python source
+        run: |
+          cd "$RUNNER_TEMP"
+          python - <<'PYIMPORT'
+          import os
+          from pathlib import Path
+          import kvkk_shield
+
+          expected = (Path(os.environ["GITHUB_WORKSPACE"]) / "python" / "kvkk_shield").resolve()
+          actual = Path(kvkk_shield.__file__).resolve().parent
+          print(f"Imported package: {actual}")
+          print(f"Expected package:  {expected}")
+          assert actual == expected, f"Wrong kvkk_shield package imported: {actual}"
+          PYIMPORT
       - name: Run NER masking and worker protocol unit tests
-        run: python -m unittest discover -s tests -v
+        run: |
+          cd "$RUNNER_TEMP"
+          python -m unittest discover -s "$GITHUB_WORKSPACE/tests" -v
       - name: Run real ONNX NER worker smoke test
         env:
           TOKENIZERS_PARALLELISM: "false"
           HF_HUB_DISABLE_TELEMETRY: "1"
-        run: python tests/ner_runtime_arm64_smoke.py
+        run: |
+          cd "$RUNNER_TEMP"
+          python "$GITHUB_WORKSPACE/tests/ner_runtime_arm64_smoke.py"
       - name: Run existing Rust/Python end-to-end suite
-        run: python test_e2e.py
+        run: |
+          cd "$RUNNER_TEMP"
+          python "$GITHUB_WORKSPACE/test_e2e.py"
 
   release:
     name: Release
