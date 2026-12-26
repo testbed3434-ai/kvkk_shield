@@ -170,8 +170,8 @@ static RE_PLAKA: Lazy<Regex> = Lazy::new(|| {
     Regex::new(r"\b(?:0[1-9]|[1-7][0-9]|8[01])[\s]?[A-ZÇĞİÖŞÜ]{1,3}[\s]?\d{2,4}\b").unwrap()
 });
 
-static RE_TARIH: Lazy<Regex> = Lazy::new(|| {
-    Regex::new(r"\b(?:\d{1,2}[./]\d{1,2}[./]\d{2,4}|\d{4}-\d{2}-\d{2})\b").unwrap()
+static RE_DOGUM_TARIHI: Lazy<Regex> = Lazy::new(|| {
+    Regex::new(r"(?i)(?:doğum(?:\s+tarihi)?|born(?:\s+on)?)\s*[:=]?\s*(\d{1,2}[./]\d{1,2}[./]\d{2,4}|\d{4}-\d{2}-\d{2})").unwrap()
 });
 
 static RE_ADRES_KW: Lazy<Regex> = Lazy::new(|| {
@@ -698,6 +698,14 @@ fn detect_all(text: &str, registered_names: &[String]) -> Vec<Finding> {
 
     // --- Araç Plakası ---
     for m in RE_PLAKA.find_iter(text) {
+        // ISO tarih-saat içindeki 27T10 benzeri parçaları plaka sayma.
+        let iso_fragment = m.as_str().contains('T')
+            && m.start() > 0
+            && text[..m.start()].ends_with('-')
+            && text[m.end()..].starts_with(':');
+        if iso_fragment {
+            continue;
+        }
         findings.push(Finding {
             start: m.start(),
             end: m.end(),
@@ -707,13 +715,15 @@ fn detect_all(text: &str, registered_names: &[String]) -> Vec<Finding> {
     }
 
     // --- Tarih (Doğum tarihi dahil) ---
-    for m in RE_TARIH.find_iter(text) {
-        findings.push(Finding {
-            start: m.start(),
-            end: m.end(),
-            kind: "TARIH",
-            text: m.as_str().to_string(),
-        });
+    for caps in RE_DOGUM_TARIHI.captures_iter(text) {
+        if let Some(m) = caps.get(1) {
+            findings.push(Finding {
+                start: m.start(),
+                end: m.end(),
+                kind: "TARIH",
+                text: m.as_str().to_string(),
+            });
+        }
     }
 
     // --- Hassas Veri (Aho-Corasick) ---
@@ -953,18 +963,10 @@ fn mask_address(s: &str) -> String {
 }
 
 fn mask_date(s: &str) -> String {
-    if s.contains('.') {
-        let parts: Vec<&str> = s.split('.').collect();
-        if parts.len() == 3 {
-            return format!("{}.{}.****", parts[0], parts[1]);
-        }
-    } else if s.contains('-') {
-        let parts: Vec<&str> = s.split('-').collect();
-        if parts.len() == 3 {
-            return format!("****-{}-{}", parts[1], parts[2]);
-        }
-    }
-    s.to_string()
+    if s.contains('.') { return "**.**.****".to_string(); }
+    if s.contains('/') { return "**/**/****".to_string(); }
+    if s.contains('-') { return "****-**-**".to_string(); }
+    "****".to_string()
 }
 
 fn mask_plaka(s: &str) -> String {

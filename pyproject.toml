@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "kvkk-shield"
-version = "0.3.1"
+version = "0.3.2"
 description = "High-performance Rust-backed KVKK data anonymization and NER masking library for LLMs and messaging bots."
 dependencies = [
     "huggingface-hub>=0.30,<2",
